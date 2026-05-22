@@ -55,6 +55,7 @@ type Rewind struct {
 	messages  []message.Message
 	mode      RewindMode
 	confirmSelected int
+	filterQuery     string
 	keyMap          struct {
 		Select      key.Binding
 		Next        key.Binding
@@ -191,7 +192,15 @@ func (r *Rewind) HandleMsg(msg tea.Msg) Action {
 					r.mode = RewindModeConfirm
 				}
 			default:
-				// Filtering not supported for rewind
+				// Handle filtering: printable char keys build the query, backspace removes last char.
+				s := msg.String()
+				if len(s) == 1 && s[0] >= ' ' && s[0] <= '~' && s[0] != 0 {
+					r.filterQuery += s
+					r.list.SetFilter(r.filterQuery)
+				} else if key.Matches(msg, key.NewBinding(key.WithKeys("backspace", "delete"))) && len(r.filterQuery) > 0 {
+					r.filterQuery = r.filterQuery[:len(r.filterQuery)-1]
+					r.list.SetFilter(r.filterQuery)
+				}
 			}
 		}
 	}
@@ -216,7 +225,11 @@ func (r *Rewind) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	case RewindModeSelect:
 		rc.Title = "Rewind Session"
 		rc.TitleInfo = fmt.Sprintf(" %d turns", len(r.messages))
-		listView := t.Dialog.List.Height(r.list.Height()).Render(r.list.Render())
+		listContent := r.list.Render()
+		if r.filterQuery != "" {
+			listContent = "filter: " + r.filterQuery + "\n" + listContent
+		}
+		listView := t.Dialog.List.Height(r.list.Height()).Render(listContent)
 		rc.AddPart(listView)
 		rc.Help = r.help.View(r)
 	case RewindModeConfirm:
