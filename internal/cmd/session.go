@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -20,9 +21,12 @@ import (
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/db"
 	"github.com/charmbracelet/crush/internal/event"
+	"github.com/charmbracelet/crush/internal/filetracker"
+	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/ui/chat"
+	"github.com/charmbracelet/crush/internal/ui/model"
 	"github.com/charmbracelet/crush/internal/ui/styles"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/exp/charmtone"
@@ -38,11 +42,15 @@ var sessionCmd = &cobra.Command{
 }
 
 var (
-	sessionListJSON   bool
-	sessionShowJSON   bool
-	sessionLastJSON   bool
-	sessionDeleteJSON bool
-	sessionRenameJSON bool
+	sessionListJSON       bool
+	sessionShowJSON       bool
+	sessionLastJSON       bool
+	sessionDeleteJSON     bool
+	sessionRenameJSON     bool
+	sessionMessagesJSON   bool
+	sessionRewindMessages bool
+	sessionRewindFiles    bool
+	sessionRewindBoth     bool
 )
 
 var sessionListCmd = &cobra.Command{
@@ -85,23 +93,58 @@ var sessionRenameCmd = &cobra.Command{
 	RunE:  runSessionRename,
 }
 
+var sessionMessagesCmd = &cobra.Command{
+	Use:     "messages <id>",
+	Aliases: []string{"msgs", "msg"},
+	Short:   "List messages in a session",
+	Long:    "List user messages in a session with numbered IDs. Use --json for machine-readable output. ID can be a UUID, full hash, or hash prefix.",
+	Args:    cobra.ExactArgs(1),
+	RunE:    runSessionMessages,
+}
+
+var sessionRewindCmd = &cobra.Command{
+	Use:   "rewind <id> <msg-num-or-id>",
+	Short: "Rewind a session to a specific message",
+	Long: `Rewind a session to a specific message, optionally reverting file changes.
+
+  <msg-num-or-id> can be a message number (from "session messages") or a message ID.
+
+  --mode messages   (default) Delete messages only, keep file changes.
+  --mode files      Revert file changes only, keep messages.
+  --mode both       Delete messages AND revert file changes.
+
+Examples:
+  crush session rewind abc123 3 --mode both
+  crush session rewind abc123 abc1234 --mode files`,
+	Args: cobra.ExactArgs(2),
+	RunE: runSessionRewind,
+}
+
 func init() {
 	sessionListCmd.Flags().BoolVar(&sessionListJSON, "json", false, "output in JSON format")
 	sessionShowCmd.Flags().BoolVar(&sessionShowJSON, "json", false, "output in JSON format")
 	sessionLastCmd.Flags().BoolVar(&sessionLastJSON, "json", false, "output in JSON format")
 	sessionDeleteCmd.Flags().BoolVar(&sessionDeleteJSON, "json", false, "output in JSON format")
 	sessionRenameCmd.Flags().BoolVar(&sessionRenameJSON, "json", false, "output in JSON format")
+	sessionMessagesCmd.Flags().BoolVar(&sessionMessagesJSON, "json", false, "output in JSON format")
+	sessionRewindCmd.Flags().BoolVar(&sessionRewindMessages, "mode-messages", false, "delete messages only (default)")
+	sessionRewindCmd.Flags().BoolVar(&sessionRewindFiles, "mode-files", false, "revert files only")
+	sessionRewindCmd.Flags().BoolVar(&sessionRewindBoth, "mode-both", false, "delete messages AND revert files")
 	sessionCmd.AddCommand(sessionListCmd)
 	sessionCmd.AddCommand(sessionShowCmd)
 	sessionCmd.AddCommand(sessionLastCmd)
 	sessionCmd.AddCommand(sessionDeleteCmd)
 	sessionCmd.AddCommand(sessionRenameCmd)
+	sessionCmd.AddCommand(sessionMessagesCmd)
+	sessionCmd.AddCommand(sessionRewindCmd)
 }
 
 type sessionServices struct {
-	sessions session.Service
-	messages message.Service
-	cfg      *config.ConfigStore
+	sessions    session.Service
+	messages    message.Service
+	history     history.Service
+	filetracker filetracker.Service
+	cfg         *config.ConfigStore
 }
 
 func sessionSetup(cmd *cobra.Command) (context.Context, *sessionServices, func(), error) {
@@ -126,9 +169,11 @@ func sessionSetup(cmd *cobra.Command) (context.Context, *sessionServices, func()
 
 	queries := db.New(conn)
 	svc := &sessionServices{
-		sessions: session.NewService(queries, conn),
-		messages: message.NewService(queries),
-		cfg:      cfg,
+		sessions:    session.NewService(queries, conn),
+		messages:    message.NewService(queries),
+		history:     history.NewService(queries, conn),
+		filetracker: filetracker.NewService(queries),
+		cfg:         cfg,
 	}
 	return ctx, svc, func() { conn.Close() }, nil
 }
@@ -725,4 +770,192 @@ func convertParts(parts []message.ContentPart) []sessionShowPart {
 type sessionShowOutput struct {
 	Meta     sessionShowMeta      `json:"meta"`
 	Messages []sessionShowMessage `json:"messages"`
+}
+
+// -- session messages --
+
+func runSessionMessages(cmd *cobra.Command, args []string) error {
+	event.SetNonInteractive(true)
+
+	ctx, svc, cleanup, err := sessionSetup(cmd)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	sess, err := resolveSessionID(ctx, svc.sessions, args[0])
+	if err != nil {
+		return err
+	}
+
+	msgs, err := svc.messages.List(ctx, sess.ID)
+	if err != nil {
+		return fmt.Errorf("failed to list messages: %w", err)
+	}
+
+	if sessionMessagesJSON {
+		return outputSessionMessagesJSON(cmd.OutOrStdout(), msgs)
+	}
+	return outputSessionMessagesHuman(cmd.OutOrStdout(), msgs)
+}
+
+type sessionMessageItem struct {
+	Num     int    `json:"num"`
+	ID      string `json:"id"`
+	Role    string `json:"role"`
+	Created string `json:"created"`
+	Content string `json:"content"`
+}
+
+func outputSessionMessagesJSON(w io.Writer, msgs []message.Message) error {
+	output := make([]sessionMessageItem, len(msgs))
+	for i, m := range msgs {
+		output[i] = sessionMessageItem{
+			Num:     i + 1,
+			ID:      session.HashID(m.ID)[:12],
+			Role:    string(m.Role),
+			Created: time.Unix(m.CreatedAt, 0).Format(time.RFC3339),
+			Content: truncateMessage(m.Content().Text, 120),
+		}
+	}
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(output)
+}
+
+func outputSessionMessagesHuman(w io.Writer, msgs []message.Message) error {
+	for i, m := range msgs {
+		content := truncateMessage(m.Content().Text, 80)
+		created := time.Unix(m.CreatedAt, 0).Format("15:04:05")
+		role := string(m.Role)
+		if role == "assistant" {
+			role = "asst"
+		}
+		_, err := fmt.Fprintf(w, "#%-4d %s  %-4s  %s\n", i+1, created, role, content)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func truncateMessage(text string, maxLen int) string {
+	trimmed := strings.ReplaceAll(text, "\n", " ")
+	runes := []rune(trimmed)
+	if len(runes) <= maxLen {
+		return trimmed
+	}
+	return string(runes[:max(0, maxLen-1)]) + "…"
+}
+
+// -- session rewind --
+
+// rewindCmdOps adapts sessionServices to the rewindFileOps interface
+// expected by revertFileChanges in the model package.
+type rewindCmdOps struct {
+	history     history.Service
+	filetracker filetracker.Service
+}
+
+func (r *rewindCmdOps) ListSessionHistory(ctx context.Context, sessionID string) ([]history.File, error) {
+	return r.history.ListBySession(ctx, sessionID)
+}
+
+func (r *rewindCmdOps) DeleteSessionFilesFromMessageTime(ctx context.Context, sessionID string, cutoffTime int64) error {
+	return r.history.DeleteSessionFilesCreatedAfter(ctx, sessionID, cutoffTime)
+}
+
+func (r *rewindCmdOps) FileTrackerDeleteReadFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error {
+	return r.filetracker.DeleteReadFilesCreatedAfter(ctx, sessionID, cutoffTime)
+}
+
+func runSessionRewind(cmd *cobra.Command, args []string) error {
+	event.SetNonInteractive(true)
+
+	ctx, svc, cleanup, err := sessionSetup(cmd)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	// Resolve session
+	sess, err := resolveSessionID(ctx, svc.sessions, args[0])
+	if err != nil {
+		return err
+	}
+
+	// Resolve target message from number or ID
+	msgs, err := svc.messages.List(ctx, sess.ID)
+	if err != nil {
+		return fmt.Errorf("failed to list messages: %w", err)
+	}
+
+	targetMsg := resolveMessage(msgs, args[1])
+	if targetMsg == nil {
+		return fmt.Errorf("message not found: %s", args[1])
+	}
+	cutoffTime := targetMsg.CreatedAt
+
+	// Determine mode
+	delMsgs := false
+	revertFiles := false
+	switch {
+	case sessionRewindBoth:
+		delMsgs = true
+		revertFiles = true
+	case sessionRewindFiles:
+		revertFiles = true
+	default:
+		// Default: messages only
+		delMsgs = true
+	}
+
+	if revertFiles {
+		ops := &rewindCmdOps{
+			history:     svc.history,
+			filetracker: svc.filetracker,
+		}
+		if err := model.RevertFileChanges(ctx, ops, sess.ID, cutoffTime); err != nil {
+			return fmt.Errorf("file revert failed: %w", err)
+		}
+	}
+
+	if delMsgs {
+		if _, err := svc.messages.DeleteFrom(ctx, sess.ID, targetMsg.ID); err != nil {
+			return fmt.Errorf("delete messages failed: %w", err)
+		}
+	}
+
+	fmt.Fprintf(cmd.OutOrStdout(), "Session %s rewound to message #%d\n", session.HashID(sess.ID)[:12], msgNumFromID(msgs, targetMsg.ID))
+	return nil
+}
+
+// resolveMessage resolves a target message from a slice by number or ID prefix.
+func resolveMessage(msgs []message.Message, ref string) *message.Message {
+	// Try numeric index first
+	if idx, err := strconv.Atoi(ref); err == nil && idx >= 1 && idx <= len(msgs) {
+		return &msgs[idx-1]
+	}
+
+	// Try ID prefix match
+	var matches []*message.Message
+	for i := range msgs {
+		short := session.HashID(msgs[i].ID)[:12]
+		if msgs[i].ID == ref || strings.HasPrefix(msgs[i].ID, ref) || strings.HasPrefix(short, ref) {
+			matches = append(matches, &msgs[i])
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0]
+	}
+	return nil
+}
+
+func msgNumFromID(msgs []message.Message, id string) int {
+	for i, m := range msgs {
+		if m.ID == id {
+			return i + 1
+		}
+	}
+	return 0
 }
