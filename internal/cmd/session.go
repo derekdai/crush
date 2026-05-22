@@ -24,9 +24,9 @@ import (
 	"github.com/charmbracelet/crush/internal/filetracker"
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/message"
+	"github.com/charmbracelet/crush/internal/rewind"
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/ui/chat"
-	"github.com/charmbracelet/crush/internal/ui/model"
 	"github.com/charmbracelet/crush/internal/ui/styles"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/exp/charmtone"
@@ -846,8 +846,8 @@ func truncateMessage(text string, maxLen int) string {
 
 // -- session rewind --
 
-// rewindCmdOps adapts sessionServices to the rewindFileOps interface
-// expected by revertFileChanges in the model package.
+// rewindCmdOps adapts sessionServices to the rewind.Ops interface
+// expected by RevertFileChanges in the rewind package.
 type rewindCmdOps struct {
 	history     history.Service
 	filetracker filetracker.Service
@@ -910,7 +910,7 @@ func runSessionRewind(cmd *cobra.Command, args []string) error {
 			history:     svc.history,
 			filetracker: svc.filetracker,
 		}
-		if err := model.RevertFileChanges(ctx, ops, sess.ID, model.BuildRemovedMsgIDs(msgs, targetMsg.ID)); err != nil {
+		if err := rewind.RevertFileChanges(ctx, ops, sess.ID, rewind.BuildRemovedMsgIDs(msgs, targetMsg.ID)); err != nil {
 			return fmt.Errorf("file revert failed: %w", err)
 		}
 	}

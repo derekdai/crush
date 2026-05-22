@@ -1,4 +1,6 @@
-package model
+// Package rewind provides the core logic for rewinding file changes in a
+// session. It is used by both the TUI and CLI frontends.
+package rewind
 
 import (
 	"context"
@@ -10,9 +12,8 @@ import (
 	"github.com/charmbracelet/crush/internal/message"
 )
 
-// rewindFileOps is the minimal interface revertFileChanges needs.
-// Both workspace.Workspace (TUI) and a cmd-level adapter can satisfy it.
-type rewindFileOps interface {
+// Ops is the minimal interface RevertFileChanges needs.
+type Ops interface {
 	ListSessionHistory(ctx context.Context, sessionID string) ([]history.File, error)
 	DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error
 	FileTrackerDeleteReadFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error
@@ -32,63 +33,102 @@ type rewindFileOps interface {
 //   - If any agent-linked version survives (MessageID not in removedMsgIDs),
 //     the file is restored to the latest surviving version.
 //   - Files modified by the user after the last agent write are skipped safely.
-func RevertFileChanges(ctx context.Context, ops rewindFileOps, sessionID string, removedMsgIDs map[string]bool) error {
+func RevertFileChanges(ctx context.Context, ops Ops, sessionID string, removedMsgIDs map[string]bool) error {
 	files, err := ops.ListSessionHistory(ctx, sessionID)
 	if err != nil {
 		return fmt.Errorf("list session history: %w", err)
 	}
-
 	if len(files) == 0 {
 		return nil
 	}
 
-	// Group versions by path, preserving the original ordering (version ASC).
-	type fileVersion struct {
-		content   string
-		messageID string
+	allGrouped := groupByPath(files)
+	diskStates := readDiskStates(allGrouped)
+	survivingVersions, hasSurviving := computeSurviving(files, removedMsgIDs)
+
+	changedCount, skippedFiles, revertErrors := applyFileActions(allGrouped, diskStates, survivingVersions, hasSurviving)
+
+	// Clean up DB history: delete all file versions linked to removed messages.
+	for msgID := range removedMsgIDs {
+		if err := ops.DeleteFileVersionsByMessageID(ctx, sessionID, msgID); err != nil {
+			revertErrors = append(revertErrors, fmt.Sprintf("cleanup history for %s: %v", msgID, err))
+		}
 	}
 
-	allGrouped := make(map[string][]fileVersion)
+	// Clean up read_files records for the rewound portion of the session.
+	// Use the earliest file timestamp among removed versions as the cutoff.
+	minCreatedAt := minRemovedCreatedAt(files, removedMsgIDs)
+	if minCreatedAt > 0 {
+		if err := ops.FileTrackerDeleteReadFilesCreatedAfter(ctx, sessionID, minCreatedAt); err != nil {
+			revertErrors = append(revertErrors, fmt.Sprintf("cleanup read files: %v", err))
+		}
+	}
+
+	if len(revertErrors) > 0 {
+		return fmt.Errorf("revert errors: %s", strings.Join(revertErrors, "; "))
+	}
+
+	if changedCount == 0 && len(skippedFiles) > 0 {
+		return fmt.Errorf("files skipped (modified by user): %s", strings.Join(skippedFiles, "; "))
+	}
+
+	return nil
+}
+
+type fileVersion struct {
+	content   string
+	messageID string
+}
+
+type diskState struct {
+	content string
+	exists  bool
+}
+
+// groupByPath groups file versions by path, preserving original ordering.
+func groupByPath(files []history.File) map[string][]fileVersion {
+	grouped := make(map[string][]fileVersion)
 	for _, f := range files {
-		allGrouped[f.Path] = append(allGrouped[f.Path], fileVersion{
+		grouped[f.Path] = append(grouped[f.Path], fileVersion{
 			content:   f.Content,
 			messageID: f.MessageID,
 		})
 	}
+	return grouped
+}
 
-	// Collect surviving versions.
-	// A version "survives" if its MessageID is NOT in the set of removed messages.
-	survivingVersions := make(map[string][]fileVersion)
-	hasSurvivingAgentVersion := make(map[string]bool)
+// computeSurviving separates versions that survive (MessageID not in removedMsgIDs).
+func computeSurviving(files []history.File, removedMsgIDs map[string]bool) (surviving map[string][]fileVersion, hasSurviving map[string]bool) {
+	surviving = make(map[string][]fileVersion)
+	hasSurviving = make(map[string]bool)
 	for _, f := range files {
 		if f.MessageID != "" && !removedMsgIDs[f.MessageID] {
-			hasSurvivingAgentVersion[f.Path] = true
-			survivingVersions[f.Path] = append(survivingVersions[f.Path], fileVersion{
+			hasSurviving[f.Path] = true
+			surviving[f.Path] = append(surviving[f.Path], fileVersion{
 				content: f.Content,
 			})
 		}
 	}
+	return
+}
 
-	// Collect files with content on disk before doing any modifications,
-	// so we can report which were actually skipped vs unchanged.
-	type diskState struct {
-		content string
-		exists  bool
-	}
-	diskStates := make(map[string]diskState)
-	for path := range allGrouped {
+// readDiskStates reads the current disk state for all referenced file paths.
+func readDiskStates(grouped map[string][]fileVersion) map[string]diskState {
+	states := make(map[string]diskState)
+	for path := range grouped {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			diskStates[path] = diskState{exists: false}
+			states[path] = diskState{exists: false}
 		} else {
-			diskStates[path] = diskState{content: string(data), exists: true}
+			states[path] = diskState{content: string(data), exists: true}
 		}
 	}
+	return states
+}
 
-	var revertErrors []string
-	var skippedFiles []string
-	changedCount := 0
 
+// applyFileActions executes the file actions on disk and returns counts.
+func applyFileActions(allGrouped map[string][]fileVersion, diskStates map[string]diskState, survivingVersions map[string][]fileVersion, hasSurvivingAgentVersion map[string]bool) (changedCount int, skippedFiles, revertErrors []string) {
 	for path, allVers := range allGrouped {
 		disk := diskStates[path]
 		if !hasSurvivingAgentVersion[path] {
@@ -148,16 +188,11 @@ func RevertFileChanges(ctx context.Context, ops rewindFileOps, sessionID string,
 			changedCount++
 		}
 	}
+	return
+}
 
-	// Clean up DB history: delete all file versions linked to removed messages.
-	for msgID := range removedMsgIDs {
-		if err := ops.DeleteFileVersionsByMessageID(ctx, sessionID, msgID); err != nil {
-			revertErrors = append(revertErrors, fmt.Sprintf("cleanup history for %s: %v", msgID, err))
-		}
-	}
-
-	// Clean up read_files records for the rewound portion of the session.
-	// Use the earliest file timestamp among removed versions as the cutoff.
+// minRemovedCreatedAt finds the earliest CreatedAt among files linked to removed messages.
+func minRemovedCreatedAt(files []history.File, removedMsgIDs map[string]bool) int64 {
 	var minCreatedAt int64
 	for _, f := range files {
 		if removedMsgIDs[f.MessageID] {
@@ -166,25 +201,14 @@ func RevertFileChanges(ctx context.Context, ops rewindFileOps, sessionID string,
 			}
 		}
 	}
-	if minCreatedAt > 0 {
-		if err := ops.FileTrackerDeleteReadFilesCreatedAfter(ctx, sessionID, minCreatedAt); err != nil {
-			revertErrors = append(revertErrors, fmt.Sprintf("cleanup read files: %v", err))
-		}
-	}
-
-	if len(revertErrors) > 0 {
-		return fmt.Errorf("revert errors: %s", strings.Join(revertErrors, "; "))
-	}
-
-	if changedCount == 0 && len(skippedFiles) > 0 {
-		return fmt.Errorf("files skipped (modified by user): %s", strings.Join(skippedFiles, "; "))
-	}
-
-	return nil
+	return minCreatedAt
 }
 
 // BuildRemovedMsgIDs returns the set of message IDs that will be removed
 // when rewinding to the target message (target and all messages after it).
+// msgs must be ordered by CreatedAt ascending (the order returned by
+// ListMessages). Position-based matching is used because CreatedAt has
+// only second precision — multiple messages may share the same timestamp.
 func BuildRemovedMsgIDs(msgs []message.Message, targetMsgID string) map[string]bool {
 	removed := make(map[string]bool)
 	foundTarget := false
