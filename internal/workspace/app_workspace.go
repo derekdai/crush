@@ -88,6 +88,11 @@ func (w *AppWorkspace) ListAllUserMessages(ctx context.Context) ([]message.Messa
 	return w.app.Messages.ListAllUserMessages(ctx)
 }
 
+// DeleteFrom removes all messages in a session from (and including) the given message ID.
+func (w *AppWorkspace) DeleteFrom(ctx context.Context, sessionID string, fromMessageID string) (int, error) {
+	return w.app.Messages.DeleteFrom(ctx, sessionID, fromMessageID)
+}
+
 // -- Agent --
 
 func (w *AppWorkspace) AgentRun(ctx context.Context, sessionID, prompt string, attachments ...message.Attachment) error {

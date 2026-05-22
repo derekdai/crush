@@ -29,10 +29,12 @@ INSERT INTO files (
     path,
     content,
     version,
+    message_id,
+    is_new,
     created_at,
     updated_at
 ) VALUES (
-    ?, ?, ?, ?, ?, strftime('%s', 'now'), strftime('%s', 'now')
+    ?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now'), strftime('%s', 'now')
 )
 RETURNING *;
 
@@ -44,15 +46,24 @@ WHERE id = ?;
 DELETE FROM files
 WHERE session_id = ?;
 
+-- name: DeleteSessionFilesByMessage :exec
+DELETE FROM files
+WHERE session_id = ? AND message_id >= ?;
+
+-- name: DeleteSessionFilesCreatedAfter :exec
+DELETE FROM files
+WHERE session_id = ? AND created_at >= ?;
+
 -- name: ListLatestSessionFiles :many
 SELECT f.*
 FROM files f
 INNER JOIN (
     SELECT path, MAX(version) as max_version, MAX(created_at) as max_created_at
     FROM files
+    WHERE session_id = ?1
     GROUP BY path
 ) latest ON f.path = latest.path AND f.version = latest.max_version AND f.created_at = latest.max_created_at
-WHERE f.session_id = ?
+WHERE f.session_id = ?1
 ORDER BY f.path;
 
 -- name: ListNewFiles :many
@@ -60,3 +71,9 @@ SELECT *
 FROM files
 WHERE is_new = 1
 ORDER BY version DESC, created_at DESC;
+
+-- name: ListFilesBeforeMessage :many
+SELECT *
+FROM files
+WHERE session_id = ? AND (message_id IS NULL OR message_id < ?)
+ORDER BY path, version ASC;

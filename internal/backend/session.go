@@ -121,6 +121,15 @@ func (b *Backend) ListUserMessages(ctx context.Context, workspaceID, sessionID s
 	return ws.Messages.ListUserMessages(ctx, sessionID)
 }
 
+// DeleteMessagesAfter removes all messages after the given message ID in a session.
+func (b *Backend) DeleteMessagesAfter(ctx context.Context, workspaceID, sessionID, afterMessageID string) (int, error) {
+	ws, err := b.GetWorkspace(workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return ws.Messages.DeleteFrom(ctx, sessionID, afterMessageID)
+}
+
 // ListAllUserMessages returns all user-role messages across sessions.
 func (b *Backend) ListAllUserMessages(ctx context.Context, workspaceID string) ([]message.Message, error) {
 	ws, err := b.GetWorkspace(workspaceID)

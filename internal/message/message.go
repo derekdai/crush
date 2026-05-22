@@ -53,6 +53,7 @@ type Service interface {
 	ListAllUserMessages(ctx context.Context) ([]Message, error)
 	Delete(ctx context.Context, id string) error
 	DeleteSessionMessages(ctx context.Context, sessionID string) error
+	DeleteFrom(ctx context.Context, sessionID string, fromMessageID string) (int, error)
 
 	// Flush synchronously drains any pending debounced state for the
 	// given message ID, performs the SQL write, and publishes the
@@ -496,6 +497,35 @@ func (s *service) ListAllUserMessages(ctx context.Context) ([]Message, error) {
 		}
 	}
 	return messages, nil
+}
+
+// DeleteFrom removes all messages in a session starting from (and including) the given message ID.
+// Returns the number of messages deleted.
+func (s *service) DeleteFrom(ctx context.Context, sessionID string, fromMessageID string) (int, error) {
+    msgs, err := s.List(ctx, sessionID)
+    if err != nil {
+        return 0, err
+    }
+    // Find index of fromMessageID
+    idx := -1
+    for i, m := range msgs {
+        if m.ID == fromMessageID {
+            idx = i
+            break
+        }
+    }
+    if idx == -1 {
+        return 0, fmt.Errorf("message %s not found", fromMessageID)
+    }
+    deleted := 0
+    // Delete messages from idx onward (inclusive)
+    for i := len(msgs) - 1; i >= idx; i-- {
+        if err := s.Delete(ctx, msgs[i].ID); err != nil {
+            return deleted, err
+        }
+        deleted++
+    }
+    return deleted, nil
 }
 
 func (s *service) fromDBItem(item db.Message) (Message, error) {

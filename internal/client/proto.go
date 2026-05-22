@@ -626,6 +626,19 @@ func (c *Client) CancelAgentSession(ctx context.Context, id string, sessionID st
 	return nil
 }
 
+// DeleteMessagesAfter removes all messages after the given message ID in a session.
+func (c *Client) DeleteMessagesAfter(ctx context.Context, id string, sessionID string, afterMessageID string) error {
+	rsp, err := c.delete(ctx, fmt.Sprintf("/workspaces/%s/sessions/%s/messages?after=%s", id, sessionID, afterMessageID), nil, nil)
+	if err != nil {
+		return fmt.Errorf("failed to delete messages after: %w", err)
+	}
+	defer rsp.Body.Close()
+	if rsp.StatusCode != http.StatusOK {
+		return fmt.Errorf("failed to delete messages after: status code %d", rsp.StatusCode)
+	}
+	return nil
+}
+
 // GetAgentSessionQueuedPromptsList retrieves the list of queued prompt
 // strings for a session.
 func (c *Client) GetAgentSessionQueuedPromptsList(ctx context.Context, id string, sessionID string) ([]string, error) {
