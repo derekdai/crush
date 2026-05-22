@@ -59,6 +59,7 @@ func NewWriteTool(
 			}
 
 			sessionID := GetSessionFromContext(ctx)
+			messageID := GetMessageFromContext(ctx)
 			if sessionID == "" {
 				return fantasy.ToolResponse{}, fmt.Errorf("session_id is required")
 			}
@@ -133,24 +134,24 @@ func NewWriteTool(
 				return fantasy.ToolResponse{}, fmt.Errorf("error writing file: %w", err)
 			}
 
-			// Check if file exists in history
+			// Check if file exists in history; if not, create initial record
 			file, err := files.GetByPathAndSession(ctx, filePath, sessionID)
+			isNewFile := false
 			if err != nil {
 				_, err = files.Create(ctx, sessionID, filePath, oldContent)
 				if err != nil {
-					// Log error but don't fail the operation
 					return fantasy.ToolResponse{}, fmt.Errorf("error creating file history: %w", err)
 				}
+				isNewFile = true
 			}
-			if file.Content != oldContent {
-				// User manually changed the content; store an intermediate version
+			if !isNewFile && file.Content != oldContent {
 				_, err = files.CreateVersion(ctx, sessionID, filePath, oldContent)
 				if err != nil {
 					slog.Error("Error creating file history version", "error", err)
 				}
 			}
-			// Store the new version
-			_, err = files.CreateVersion(ctx, sessionID, filePath, params.Content)
+			// Store the new version with message linkage
+			_, err = files.CreateVersionWithMessage(ctx, sessionID, filePath, params.Content, messageID, isNewFile)
 			if err != nil {
 				slog.Error("Error creating file history version", "error", err)
 			}

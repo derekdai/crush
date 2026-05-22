@@ -934,6 +934,33 @@ func (c *controllerV1) handleGetWorkspacePermissionsSkip(w http.ResponseWriter, 
 	jsonEncode(w, proto.PermissionSkipRequest{Skip: skip})
 }
 
+// handleDeleteWorkspaceSessionMessagesAfter removes all messages after a given message ID.
+//
+//	@Summary		Delete messages after
+//	@Tags			sessions
+//	@Param			id	path	string	true	"Workspace ID"
+//	@Param			sid	path	string	true	"Session ID"
+//	@Param			after	query	string	true	"After Message ID"
+//	@Success		200
+//	@Failure		404	{object}	proto.Error
+//	@Failure		500	{object}	proto.Error
+//	@Router			/workspaces/{id}/sessions/{sid}/messages [delete]
+func (c *controllerV1) handleDeleteWorkspaceSessionMessagesAfter(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	sid := r.PathValue("sid")
+	after := r.URL.Query().Get("after")
+	if after == "" {
+		c.handleError(w, r, fmt.Errorf("missing 'after' query parameter"))
+		return
+	}
+	_, err := c.backend.DeleteMessagesAfter(r.Context(), id, sid, after)
+	if err != nil {
+		c.handleError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
 // handleError maps backend errors to HTTP status codes and writes the
 // JSON error response.
 func (c *controllerV1) handleError(w http.ResponseWriter, r *http.Request, err error) {

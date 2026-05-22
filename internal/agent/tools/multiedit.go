@@ -205,13 +205,14 @@ func processMultiEditWithCreation(edit editContext, params MultiEditParams, call
 		return fantasy.ToolResponse{}, fmt.Errorf("failed to write file: %w", err)
 	}
 
-	// Update file history
-	_, err = edit.files.Create(edit.ctx, sessionID, params.FilePath, "")
+	// Update file history — mark as new (created in this session)
+	messageID := GetMessageFromContext(edit.ctx)
+	_, err = edit.files.CreateVersionWithMessage(edit.ctx, sessionID, params.FilePath, "", messageID, true)
 	if err != nil {
 		return fantasy.ToolResponse{}, fmt.Errorf("error creating file history: %w", err)
 	}
 
-	_, err = edit.files.CreateVersion(edit.ctx, sessionID, params.FilePath, currentContent)
+	_, err = edit.files.CreateVersionWithMessage(edit.ctx, sessionID, params.FilePath, currentContent, messageID, false)
 	if err != nil {
 		slog.Error("Error creating file history version", "error", err)
 	}
@@ -354,14 +355,17 @@ func processMultiEditExistingFile(edit editContext, params MultiEditParams, call
 	}
 
 	// Update file history
+	messageID := GetMessageFromContext(edit.ctx)
 	file, err := edit.files.GetByPathAndSession(edit.ctx, params.FilePath, sessionID)
+	isNewFile := false
 	if err != nil {
-		_, err = edit.files.Create(edit.ctx, sessionID, params.FilePath, oldContent)
+		_, err = edit.files.CreateVersionWithMessage(edit.ctx, sessionID, params.FilePath, oldContent, messageID, true)
 		if err != nil {
 			return fantasy.ToolResponse{}, fmt.Errorf("error creating file history: %w", err)
 		}
+		isNewFile = true
 	}
-	if file.Content != oldContent {
+	if !isNewFile && file.Content != oldContent {
 		// User manually changed the content, store an intermediate version
 		_, err = edit.files.CreateVersion(edit.ctx, sessionID, params.FilePath, oldContent)
 		if err != nil {
@@ -369,8 +373,8 @@ func processMultiEditExistingFile(edit editContext, params MultiEditParams, call
 		}
 	}
 
-	// Store the new version
-	_, err = edit.files.CreateVersion(edit.ctx, sessionID, params.FilePath, currentContent)
+	// Store the new version with message linkage
+	_, err = edit.files.CreateVersionWithMessage(edit.ctx, sessionID, params.FilePath, currentContent, messageID, isNewFile)
 	if err != nil {
 		slog.Error("Error creating file history version", "error", err)
 	}

@@ -163,14 +163,15 @@ func createNewFile(edit editContext, filePath, content string, call fantasy.Tool
 	}
 
 	// File can't be in the history so we create a new file history
-	_, err = edit.files.Create(edit.ctx, sessionID, filePath, "")
+	// with the new file marked as created in this session.
+	messageID := GetMessageFromContext(edit.ctx)
+	_, err = edit.files.CreateVersionWithMessage(edit.ctx, sessionID, filePath, "", messageID, true)
 	if err != nil {
-		// Log error but don't fail the operation
 		return fantasy.ToolResponse{}, fmt.Errorf("error creating file history: %w", err)
 	}
 
 	// Add the new content to the file history
-	_, err = edit.files.CreateVersion(edit.ctx, sessionID, filePath, content)
+	_, err = edit.files.CreateVersionWithMessage(edit.ctx, sessionID, filePath, content, messageID, false)
 	if err != nil {
 		// Log error but don't fail the operation
 		slog.Error("Error creating file history version", "error", err)
@@ -289,23 +290,25 @@ func deleteContent(edit editContext, filePath, oldString string, replaceAll bool
 	}
 
 	// Check if file exists in history
+	messageID := GetMessageFromContext(edit.ctx)
 	file, err := edit.files.GetByPathAndSession(edit.ctx, filePath, sessionID)
+	isNewFile := false
 	if err != nil {
-		_, err = edit.files.Create(edit.ctx, sessionID, filePath, oldContent)
+		_, err = edit.files.CreateVersionWithMessage(edit.ctx, sessionID, filePath, oldContent, messageID, true)
 		if err != nil {
-			// Log error but don't fail the operation
 			return fantasy.ToolResponse{}, fmt.Errorf("error creating file history: %w", err)
 		}
+		isNewFile = true
 	}
-	if file.Content != oldContent {
+	if !isNewFile && file.Content != oldContent {
 		// User manually changed the content; store an intermediate version
 		_, err = edit.files.CreateVersion(edit.ctx, sessionID, filePath, oldContent)
 		if err != nil {
 			slog.Error("Error creating file history version", "error", err)
 		}
 	}
-	// Store the new version
-	_, err = edit.files.CreateVersion(edit.ctx, sessionID, filePath, newContent)
+	// Store the new version with message linkage
+	_, err = edit.files.CreateVersionWithMessage(edit.ctx, sessionID, filePath, newContent, messageID, isNewFile)
 	if err != nil {
 		slog.Error("Error creating file history version", "error", err)
 	}
@@ -423,23 +426,25 @@ func replaceContent(edit editContext, filePath, oldString, newString string, rep
 	}
 
 	// Check if file exists in history
+	messageID := GetMessageFromContext(edit.ctx)
 	file, err := edit.files.GetByPathAndSession(edit.ctx, filePath, sessionID)
+	isNewFile := false
 	if err != nil {
-		_, err = edit.files.Create(edit.ctx, sessionID, filePath, oldContent)
+		_, err = edit.files.CreateVersionWithMessage(edit.ctx, sessionID, filePath, oldContent, messageID, true)
 		if err != nil {
-			// Log error but don't fail the operation
 			return fantasy.ToolResponse{}, fmt.Errorf("error creating file history: %w", err)
 		}
+		isNewFile = true
 	}
-	if file.Content != oldContent {
+	if !isNewFile && file.Content != oldContent {
 		// User manually changed the content; store an intermediate version
 		_, err = edit.files.CreateVersion(edit.ctx, sessionID, filePath, oldContent)
 		if err != nil {
 			slog.Debug("Error creating file history version", "error", err)
 		}
 	}
-	// Store the new version
-	_, err = edit.files.CreateVersion(edit.ctx, sessionID, filePath, newContent)
+	// Store the new version with message linkage
+	_, err = edit.files.CreateVersionWithMessage(edit.ctx, sessionID, filePath, newContent, messageID, isNewFile)
 	if err != nil {
 		slog.Error("Error creating file history version", "error", err)
 	}

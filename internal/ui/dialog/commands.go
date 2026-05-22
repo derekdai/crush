@@ -438,6 +438,7 @@ func (c *Commands) defaultCommands() []*CommandItem {
 	if c.hasSession {
 		commands = append(commands, NewCommandItem(c.com.Styles, "summarize", "Summarize Session", "", ActionSummarize{SessionID: c.sessionID}))
 	}
+	commands = append(commands, NewCommandItem(c.com.Styles, "rewind", "Rewind Session", "", ActionOpenDialog{RewindID}))
 
 	// Add reasoning toggle for models that support it
 	cfg := c.com.Config()

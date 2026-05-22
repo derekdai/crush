@@ -50,6 +50,10 @@ func (m *mockHistoryService) CreateVersion(ctx context.Context, sessionID, path,
 	return history.File{}, nil
 }
 
+func (m *mockHistoryService) CreateVersionWithMessage(ctx context.Context, sessionID, path, content, messageID string, isNew bool) (history.File, error) {
+	return history.File{}, nil
+}
+
 func (m *mockHistoryService) GetByPathAndSession(ctx context.Context, path, sessionID string) (history.File, error) {
 	return history.File{Path: path, Content: ""}, nil
 }
@@ -71,6 +75,18 @@ func (m *mockHistoryService) Delete(ctx context.Context, id string) error {
 }
 
 func (m *mockHistoryService) DeleteSessionFiles(ctx context.Context, sessionID string) error {
+	return nil
+}
+
+func (m *mockHistoryService) DeleteSessionFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error {
+	return nil
+}
+
+func (m *mockHistoryService) ListBySessionBeforeMessage(ctx context.Context, sessionID, beforeMessageID string) ([]history.File, error) {
+	return nil, nil
+}
+
+func (m *mockHistoryService) DeleteSessionFilesFromMessage(ctx context.Context, sessionID, fromMessageID string) error {
 	return nil
 }
 

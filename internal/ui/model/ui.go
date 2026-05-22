@@ -1391,6 +1391,9 @@ func (m *UI) handleDialogMsg(msg tea.Msg) tea.Cmd {
 			return nil
 		})
 		m.dialog.CloseDialog(dialog.CommandsID)
+	case dialog.ActionRewind:
+		cmds = append(cmds, m.handleRewind(msg))
+		m.dialog.CloseDialog(dialog.RewindID)
 	case dialog.ActionToggleHelp:
 		m.status.ToggleHelp()
 		m.dialog.CloseDialog(dialog.CommandsID)
@@ -3291,6 +3294,10 @@ func (m *UI) openDialog(id string) tea.Cmd {
 		if cmd := m.openQuitDialog(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+	case dialog.RewindID:
+		if cmd := m.openRewindDialog(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	default:
 		// Unknown dialog
 		break
@@ -3308,6 +3315,91 @@ func (m *UI) openQuitDialog() tea.Cmd {
 
 	quitDialog := dialog.NewQuit(m.com)
 	m.dialog.OpenDialog(quitDialog)
+	return nil
+}
+
+// openRewindDialog opens the rewind dialog.
+func (m *UI) openRewindDialog() tea.Cmd {
+	if m.isAgentBusy() {
+		return util.ReportWarn("Agent is busy, please wait before rewinding...")
+	}
+
+	if m.session == nil {
+		return util.ReportWarn("No active session to rewind")
+	}
+
+	// Always close the previous rewind dialog and create a new one to
+	// reflect the latest messages.
+	m.dialog.CloseDialog(dialog.RewindID)
+
+	rewindDialog, err := dialog.NewRewind(m.com, m.session.ID)
+	if err != nil {
+		return util.ReportError(err)
+	}
+
+	m.dialog.OpenDialog(rewindDialog)
+	return nil
+}
+
+// handleRewind processes a rewind action.
+func (m *UI) handleRewind(msg dialog.ActionRewind) tea.Cmd {
+	ctx := context.TODO()
+
+	switch msg.ActionType {
+	case dialog.RewindAndRevert, dialog.RewindOnly:
+		// Find the user message to capture its content before deleting
+		msgs, err := m.com.Workspace.ListMessages(ctx, m.session.ID)
+		if err != nil {
+			return util.ReportError(fmt.Errorf("rewind failed: %w", err))
+		}
+		var targetMsg *message.Message
+		for i := range msgs {
+			if msgs[i].ID == msg.MessageID {
+				targetMsg = &msgs[i]
+				break
+			}
+		}
+
+		_, err = m.com.Workspace.DeleteFrom(ctx, m.session.ID, msg.MessageID)
+		if err != nil {
+			return util.ReportError(fmt.Errorf("rewind failed: %w", err))
+		}
+		if msg.ActionType == dialog.RewindAndRevert {
+			if err := revertFileChanges(ctx, m.com.Workspace, m.session.ID, msg.MessageID); err != nil {
+				return util.ReportError(fmt.Errorf("file revert failed: %w", err))
+			}
+		}
+
+		// Reload messages from DB to reflect deletion
+		reloadMsgs, err := m.com.Workspace.ListMessages(ctx, m.session.ID)
+		if err != nil {
+			return util.ReportError(fmt.Errorf("rewind failed: %w", err))
+		}
+
+		// Rebuild the chat with the updated messages
+		if cmd := m.setSessionMessages(reloadMsgs); cmd != nil {
+			cmds := []tea.Cmd{cmd}
+			if targetMsg != nil {
+				m.textarea.SetValue(targetMsg.Content().Text)
+				cmds = append(cmds, m.textarea.Focus())
+			}
+			cmds = append(cmds, util.ReportInfo("Session rewound successfully"))
+			return tea.Sequence(cmds...)
+		}
+
+		cmds := []tea.Cmd{}
+		if targetMsg != nil {
+			m.textarea.SetValue(targetMsg.Content().Text)
+			cmds = append(cmds, m.textarea.Focus())
+		}
+		cmds = append(cmds, util.ReportInfo("Session rewound successfully"))
+		return tea.Sequence(cmds...)
+	case dialog.RevertOnly:
+		if err := revertFileChanges(ctx, m.com.Workspace, m.session.ID, msg.MessageID); err != nil {
+			return util.ReportError(fmt.Errorf("file revert failed: %w", err))
+		}
+		return util.ReportInfo("Files reverted successfully")
+	}
 	return nil
 }
 

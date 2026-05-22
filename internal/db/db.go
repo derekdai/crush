@@ -111,6 +111,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listNewFilesStmt, err = db.PrepareContext(ctx, listNewFiles); err != nil {
 		return nil, fmt.Errorf("error preparing query ListNewFiles: %w", err)
 	}
+	if q.listFilesBeforeMessageStmt, err = db.PrepareContext(ctx, listFilesBeforeMessage); err != nil {
+		return nil, fmt.Errorf("error preparing query ListFilesBeforeMessage: %w", err)
+	}
+	if q.deleteSessionFilesByMessageStmt, err = db.PrepareContext(ctx, deleteSessionFilesByMessage); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteSessionFilesByMessage: %w", err)
+	}
 	if q.listSessionReadFilesStmt, err = db.PrepareContext(ctx, listSessionReadFiles); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionReadFiles: %w", err)
 	}
@@ -285,6 +291,21 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listNewFilesStmt: %w", cerr)
 		}
 	}
+	if q.listFilesBeforeMessageStmt != nil {
+		if cerr := q.listFilesBeforeMessageStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listFilesBeforeMessageStmt: %w", cerr)
+		}
+	}
+	if q.deleteSessionFilesByMessageStmt != nil {
+		if cerr := q.deleteSessionFilesByMessageStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteSessionFilesByMessageStmt: %w", cerr)
+		}
+	}
+	if q.deleteSessionFilesCreatedAfterStmt != nil {
+		if cerr := q.deleteSessionFilesCreatedAfterStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteSessionFilesCreatedAfterStmt: %w", cerr)
+		}
+	}
 	if q.listSessionReadFilesStmt != nil {
 		if cerr := q.listSessionReadFilesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSessionReadFilesStmt: %w", cerr)
@@ -390,10 +411,13 @@ type Queries struct {
 	listAllUserMessagesStmt        *sql.Stmt
 	listFilesByPathStmt            *sql.Stmt
 	listFilesBySessionStmt         *sql.Stmt
-	listLatestSessionFilesStmt     *sql.Stmt
-	listMessagesBySessionStmt      *sql.Stmt
-	listNewFilesStmt               *sql.Stmt
-	listSessionReadFilesStmt       *sql.Stmt
+	listLatestSessionFilesStmt        *sql.Stmt
+	listMessagesBySessionStmt         *sql.Stmt
+	listNewFilesStmt                  *sql.Stmt
+	listFilesBeforeMessageStmt        *sql.Stmt
+	deleteSessionFilesByMessageStmt   *sql.Stmt
+	deleteSessionFilesCreatedAfterStmt *sql.Stmt
+	listSessionReadFilesStmt          *sql.Stmt
 	listSessionsStmt               *sql.Stmt
 	listUserMessagesBySessionStmt  *sql.Stmt
 	recordFileReadStmt             *sql.Stmt
@@ -436,6 +460,9 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listLatestSessionFilesStmt:     q.listLatestSessionFilesStmt,
 		listMessagesBySessionStmt:      q.listMessagesBySessionStmt,
 		listNewFilesStmt:               q.listNewFilesStmt,
+		listFilesBeforeMessageStmt:     q.listFilesBeforeMessageStmt,
+		deleteSessionFilesByMessageStmt: q.deleteSessionFilesByMessageStmt,
+		deleteSessionFilesCreatedAfterStmt: q.deleteSessionFilesCreatedAfterStmt,
 		listSessionReadFilesStmt:       q.listSessionReadFilesStmt,
 		listSessionsStmt:               q.listSessionsStmt,
 		listUserMessagesBySessionStmt:  q.listUserMessagesBySessionStmt,

@@ -21,6 +21,8 @@ type File struct {
 	Path      string
 	Content   string
 	Version   int64
+	MessageID string
+	IsNew     bool
 	CreatedAt int64
 	UpdatedAt int64
 }
@@ -33,12 +35,24 @@ type Service interface {
 	// CreateVersion creates a new version of a file.
 	CreateVersion(ctx context.Context, sessionID, path, content string) (File, error)
 
+	// CreateVersionWithMessage creates a new version of a file linked to a message.
+	CreateVersionWithMessage(ctx context.Context, sessionID, path, content, messageID string, isNew bool) (File, error)
+
 	Get(ctx context.Context, id string) (File, error)
 	GetByPathAndSession(ctx context.Context, path, sessionID string) (File, error)
 	ListBySession(ctx context.Context, sessionID string) ([]File, error)
 	ListLatestSessionFiles(ctx context.Context, sessionID string) ([]File, error)
 	Delete(ctx context.Context, id string) error
 	DeleteSessionFiles(ctx context.Context, sessionID string) error
+
+	// ListBySessionBeforeMessage returns file versions before a given message.
+	ListBySessionBeforeMessage(ctx context.Context, sessionID, beforeMessageID string) ([]File, error)
+
+	// DeleteSessionFilesFromMessage deletes file versions from a message onward.
+	DeleteSessionFilesFromMessage(ctx context.Context, sessionID, fromMessageID string) error
+
+	// DeleteSessionFilesCreatedAfter deletes file versions created at or after the given timestamp.
+	DeleteSessionFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error
 }
 
 type service struct {
@@ -56,13 +70,18 @@ func NewService(q *db.Queries, db *sql.DB) Service {
 }
 
 func (s *service) Create(ctx context.Context, sessionID, path, content string) (File, error) {
-	return s.createWithVersion(ctx, sessionID, path, content, InitialVersion)
+	return s.createWithVersionFull(ctx, sessionID, path, content, InitialVersion, "", false)
 }
 
 // CreateVersion creates a new version of a file with auto-incremented version
 // number. If no previous versions exist for the path, it creates the initial
 // version. The provided content is stored as the new version.
 func (s *service) CreateVersion(ctx context.Context, sessionID, path, content string) (File, error) {
+	return s.CreateVersionWithMessage(ctx, sessionID, path, content, "", false)
+}
+
+// CreateVersionWithMessage creates a new version linked to a message.
+func (s *service) CreateVersionWithMessage(ctx context.Context, sessionID, path, content, messageID string, isNew bool) (File, error) {
 	// Get the latest version for this path
 	files, err := s.q.ListFilesByPath(ctx, path)
 	if err != nil {
@@ -70,22 +89,31 @@ func (s *service) CreateVersion(ctx context.Context, sessionID, path, content st
 	}
 
 	if len(files) == 0 {
-		// No previous versions, create initial
-		return s.Create(ctx, sessionID, path, content)
+		return s.createWithVersionFull(ctx, sessionID, path, content, InitialVersion, messageID, isNew)
 	}
 
 	// Get the latest version
 	latestFile := files[0] // Files are ordered by version DESC, created_at DESC
 	nextVersion := latestFile.Version + 1
 
-	return s.createWithVersion(ctx, sessionID, path, content, nextVersion)
+	return s.createWithVersionFull(ctx, sessionID, path, content, nextVersion, messageID, isNew)
 }
 
-func (s *service) createWithVersion(ctx context.Context, sessionID, path, content string, version int64) (File, error) {
+func (s *service) createWithVersionFull(ctx context.Context, sessionID, path, content string, version int64, messageID string, isNew bool) (File, error) {
 	// Maximum number of retries for transaction conflicts
 	const maxRetries = 3
 	var file File
 	var err error
+
+	var msgID sql.NullString
+	if messageID != "" {
+		msgID = sql.NullString{String: messageID, Valid: true}
+	}
+
+	var isNewInt int64
+	if isNew {
+		isNewInt = 1
+	}
 
 	// Retry loop for transaction conflicts
 	for attempt := range maxRetries {
@@ -105,6 +133,8 @@ func (s *service) createWithVersion(ctx context.Context, sessionID, path, conten
 			Path:      path,
 			Content:   content,
 			Version:   version,
+			MessageID: msgID,
+			IsNew:     isNewInt,
 		})
 		if txErr != nil {
 			// Rollback the transaction
@@ -177,6 +207,21 @@ func (s *service) ListLatestSessionFiles(ctx context.Context, sessionID string) 
 	return files, nil
 }
 
+func (s *service) ListBySessionBeforeMessage(ctx context.Context, sessionID, beforeMessageID string) ([]File, error) {
+	dbFiles, err := s.q.ListFilesBeforeMessage(ctx, db.ListFilesBeforeMessageParams{
+		SessionID: sessionID,
+		MessageID: beforeMessageID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	files := make([]File, len(dbFiles))
+	for i, dbFile := range dbFiles {
+		files[i] = s.fromDBItem(dbFile)
+	}
+	return files, nil
+}
+
 func (s *service) Delete(ctx context.Context, id string) error {
 	file, err := s.Get(ctx, id)
 	if err != nil {
@@ -204,13 +249,37 @@ func (s *service) DeleteSessionFiles(ctx context.Context, sessionID string) erro
 	return nil
 }
 
+func (s *service) DeleteSessionFilesFromMessage(ctx context.Context, sessionID, fromMessageID string) error {
+	return s.q.DeleteSessionFilesByMessage(ctx, db.DeleteSessionFilesByMessageParams{
+		SessionID: sessionID,
+		MessageID: fromMessageID,
+	})
+}
+
+func (s *service) DeleteSessionFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error {
+	return s.q.DeleteSessionFilesCreatedAfter(ctx, db.DeleteSessionFilesCreatedAfterParams{
+		SessionID: sessionID,
+		CreatedAt: cutoffTime,
+	})
+}
+
 func (s *service) fromDBItem(item db.File) File {
+	isNew := false
+	if item.IsNew != 0 {
+		isNew = true
+	}
+	messageID := ""
+	if item.MessageID.Valid {
+		messageID = item.MessageID.String
+	}
 	return File{
 		ID:        item.ID,
 		SessionID: item.SessionID,
 		Path:      item.Path,
 		Content:   item.Content,
 		Version:   item.Version,
+		MessageID: messageID,
+		IsNew:     isNew,
 		CreatedAt: item.CreatedAt,
 		UpdatedAt: item.UpdatedAt,
 	}
