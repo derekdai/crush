@@ -632,6 +632,7 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.updateSessionMessage(msg.Payload))
 		case pubsub.DeletedEvent:
 			m.chat.RemoveMessage(msg.Payload.ID)
+			m.chat.RemoveMessage(chat.AssistantInfoID(msg.Payload.ID))
 		}
 		// start the spinner if there is a new message
 		if hasInProgressTodo(m.session.Todos) && m.isAgentBusy() && !m.todoIsSpinning {
@@ -3343,11 +3344,13 @@ func (m *UI) openRewindDialog() tea.Cmd {
 
 // handleRewind processes a rewind action.
 func (m *UI) handleRewind(msg dialog.ActionRewind) tea.Cmd {
-	ctx := context.TODO()
+	ctx := context.Background()
 
 	switch msg.ActionType {
 	case dialog.RewindAndRevert, dialog.RewindOnly:
-		// Find the user message to capture its content before deleting
+		// Capture target message content and timestamp before deleting messages.
+		// The timestamp is needed by revertFileChanges but the message will be
+		// deleted by DeleteFrom before revertFileChanges runs.
 		msgs, err := m.com.Workspace.ListMessages(ctx, m.session.ID)
 		if err != nil {
 			return util.ReportError(fmt.Errorf("rewind failed: %w", err))
@@ -3359,15 +3362,22 @@ func (m *UI) handleRewind(msg dialog.ActionRewind) tea.Cmd {
 				break
 			}
 		}
+		if targetMsg == nil {
+			return util.ReportError(fmt.Errorf("rewind failed: target message not found"))
+		}
+		cutoffTime := targetMsg.CreatedAt
+
+		// Revert files BEFORE deleting messages so file history and the
+		// target message still exist for reference.
+		if msg.ActionType == dialog.RewindAndRevert {
+			if err := RevertFileChanges(ctx, m.com.Workspace, m.session.ID, cutoffTime); err != nil {
+				return util.ReportError(fmt.Errorf("file revert failed: %w", err))
+			}
+		}
 
 		_, err = m.com.Workspace.DeleteFrom(ctx, m.session.ID, msg.MessageID)
 		if err != nil {
 			return util.ReportError(fmt.Errorf("rewind failed: %w", err))
-		}
-		if msg.ActionType == dialog.RewindAndRevert {
-			if err := revertFileChanges(ctx, m.com.Workspace, m.session.ID, msg.MessageID); err != nil {
-				return util.ReportError(fmt.Errorf("file revert failed: %w", err))
-			}
 		}
 
 		// Reload messages from DB to reflect deletion
@@ -3376,18 +3386,30 @@ func (m *UI) handleRewind(msg dialog.ActionRewind) tea.Cmd {
 			return util.ReportError(fmt.Errorf("rewind failed: %w", err))
 		}
 
-		// Rebuild the chat with the updated messages
-		if cmd := m.setSessionMessages(reloadMsgs); cmd != nil {
-			cmds := []tea.Cmd{cmd}
-			if targetMsg != nil {
-				m.textarea.SetValue(targetMsg.Content().Text)
-				cmds = append(cmds, m.textarea.Focus())
-			}
-			cmds = append(cmds, util.ReportInfo("Session rewound successfully"))
-			return tea.Sequence(cmds...)
+		// Reset session counters since messages were deleted.
+		// Clear todos as well — they were produced by the deleted messages.
+		m.session.CompletionTokens = 0
+		m.session.PromptTokens = 0
+		m.session.Cost = 0
+		m.session.MessageCount = int64(len(reloadMsgs))
+		m.session.Todos = nil
+		if _, err := m.com.Workspace.SaveSession(ctx, *m.session); err != nil {
+			slog.Error("Failed to save session after rewind", "error", err)
 		}
 
-		cmds := []tea.Cmd{}
+		var cmds []tea.Cmd
+		m.chat.ClearMessages()
+		if cmd := m.setSessionMessages(reloadMsgs); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		// Refresh the Modified Files panel — file history was cleaned up
+		// by revertFileChanges so the sidebar must reflect the new state.
+		sessionFiles, loadErr := m.loadSessionFiles(m.session.ID)
+		if loadErr == nil {
+			m.sessionFiles = sessionFiles
+		} else {
+			slog.Error("Failed to reload session files after rewind", "error", loadErr)
+		}
 		if targetMsg != nil {
 			m.textarea.SetValue(targetMsg.Content().Text)
 			cmds = append(cmds, m.textarea.Focus())
@@ -3395,7 +3417,21 @@ func (m *UI) handleRewind(msg dialog.ActionRewind) tea.Cmd {
 		cmds = append(cmds, util.ReportInfo("Session rewound successfully"))
 		return tea.Sequence(cmds...)
 	case dialog.RevertOnly:
-		if err := revertFileChanges(ctx, m.com.Workspace, m.session.ID, msg.MessageID); err != nil {
+		msgs, err := m.com.Workspace.ListMessages(ctx, m.session.ID)
+		if err != nil {
+			return util.ReportError(fmt.Errorf("revert failed: %w", err))
+		}
+		var targetMsg *message.Message
+		for i := range msgs {
+			if msgs[i].ID == msg.MessageID {
+				targetMsg = &msgs[i]
+				break
+			}
+		}
+		if targetMsg == nil {
+			return util.ReportError(fmt.Errorf("revert failed: target message not found"))
+		}
+		if err := RevertFileChanges(ctx, m.com.Workspace, m.session.ID, targetMsg.CreatedAt); err != nil {
 			return util.ReportError(fmt.Errorf("file revert failed: %w", err))
 		}
 		return util.ReportInfo("Files reverted successfully")
@@ -3611,6 +3647,17 @@ func (m *UI) handlePasteMsg(msg tea.PasteMsg) tea.Cmd {
 	}
 
 	if m.focus != uiFocusEditor {
+		return nil
+	}
+
+	// When paste content is empty, the terminal may have sent a bracketed
+	// paste for an image (e.g., WezTerm emits an empty bracketed paste when
+	// clipboard contains only an image). Try to read the image from the
+	// system clipboard directly.
+	if msg.Content == "" {
+		if m.currentModelSupportsImages() {
+			return m.pasteImageFromClipboard
+		}
 		return nil
 	}
 

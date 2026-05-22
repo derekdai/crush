@@ -24,6 +24,10 @@ func (m mockFileTrackerService) ListReadFiles(ctx context.Context, sessionID str
 	return nil, nil
 }
 
+func (m mockFileTrackerService) DeleteReadFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error {
+	return nil
+}
+
 func TestWriteToolWritesEmptyNewFile(t *testing.T) {
 	t.Parallel()
 

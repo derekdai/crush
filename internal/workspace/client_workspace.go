@@ -341,6 +341,10 @@ func (w *ClientWorkspace) FileTrackerListReadFiles(ctx context.Context, sessionI
 	return w.client.FileTrackerListReadFiles(ctx, w.workspaceID(), sessionID)
 }
 
+func (w *ClientWorkspace) FileTrackerDeleteReadFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error {
+	return nil // Client mode: best-effort, read_files cleanup is not critical
+}
+
 // -- History --
 
 func (w *ClientWorkspace) ListSessionHistory(ctx context.Context, sessionID string) ([]history.File, error) {
@@ -349,6 +353,31 @@ func (w *ClientWorkspace) ListSessionHistory(ctx context.Context, sessionID stri
 		return nil, err
 	}
 	return protoToFiles(files), nil
+}
+
+func (w *ClientWorkspace) ListSessionHistoryBeforeMessage(ctx context.Context, sessionID, beforeMessageID string) ([]history.File, error) {
+	// Client mode: fall back to full history, caller filters by messageID
+	files, err := w.ListSessionHistory(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var result []history.File
+	for _, f := range files {
+		if f.MessageID == "" || f.MessageID < beforeMessageID {
+			result = append(result, f)
+		}
+	}
+	return result, nil
+}
+
+func (w *ClientWorkspace) DeleteSessionFilesFromMessage(ctx context.Context, sessionID, fromMessageID string) error {
+	// Client mode: not supported directly
+	return nil
+}
+
+func (w *ClientWorkspace) DeleteSessionFilesFromMessageTime(ctx context.Context, sessionID string, cutoffTime int64) error {
+	// Client mode: not supported directly
+	return nil
 }
 
 // -- LSP --

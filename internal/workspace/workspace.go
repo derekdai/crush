@@ -101,9 +101,13 @@ type Workspace interface {
 	FileTrackerRecordRead(ctx context.Context, sessionID, path string)
 	FileTrackerLastReadTime(ctx context.Context, sessionID, path string) time.Time
 	FileTrackerListReadFiles(ctx context.Context, sessionID string) ([]string, error)
+	FileTrackerDeleteReadFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error
 
 	// History
 	ListSessionHistory(ctx context.Context, sessionID string) ([]history.File, error)
+	ListSessionHistoryBeforeMessage(ctx context.Context, sessionID, beforeMessageID string) ([]history.File, error)
+	DeleteSessionFilesFromMessage(ctx context.Context, sessionID, fromMessageID string) error
+	DeleteSessionFilesFromMessageTime(ctx context.Context, sessionID string, cutoffTime int64) error
 
 	// LSP
 	LSPStart(ctx context.Context, path string)

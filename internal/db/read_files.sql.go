@@ -77,3 +77,18 @@ func (q *Queries) RecordFileRead(ctx context.Context, arg RecordFileReadParams) 
 	_, err := q.exec(ctx, q.recordFileReadStmt, recordFileRead, arg.SessionID, arg.Path)
 	return err
 }
+
+const deleteSessionReadFilesCreatedAfter = `-- name: DeleteSessionReadFilesCreatedAfter :exec
+DELETE FROM read_files
+WHERE session_id = ? AND read_at >= ?
+`
+
+type DeleteSessionReadFilesCreatedAfterParams struct {
+	SessionID string `json:"session_id"`
+	ReadAt    int64  `json:"read_at"`
+}
+
+func (q *Queries) DeleteSessionReadFilesCreatedAfter(ctx context.Context, arg DeleteSessionReadFilesCreatedAfterParams) error {
+	_, err := q.exec(ctx, q.deleteSessionReadFilesCreatedAfterStmt, deleteSessionReadFilesCreatedAfter, arg.SessionID, arg.ReadAt)
+	return err
+}

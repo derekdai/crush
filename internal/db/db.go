@@ -120,6 +120,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listSessionReadFilesStmt, err = db.PrepareContext(ctx, listSessionReadFiles); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionReadFiles: %w", err)
 	}
+	if q.deleteSessionReadFilesCreatedAfterStmt, err = db.PrepareContext(ctx, deleteSessionReadFilesCreatedAfter); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteSessionReadFilesCreatedAfter: %w", err)
+	}
 	if q.listSessionsStmt, err = db.PrepareContext(ctx, listSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessions: %w", err)
 	}
@@ -311,6 +314,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listSessionReadFilesStmt: %w", cerr)
 		}
 	}
+	if q.deleteSessionReadFilesCreatedAfterStmt != nil {
+		if cerr := q.deleteSessionReadFilesCreatedAfterStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteSessionReadFilesCreatedAfterStmt: %w", cerr)
+		}
+	}
 	if q.listSessionsStmt != nil {
 		if cerr := q.listSessionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSessionsStmt: %w", cerr)
@@ -418,6 +426,7 @@ type Queries struct {
 	deleteSessionFilesByMessageStmt   *sql.Stmt
 	deleteSessionFilesCreatedAfterStmt *sql.Stmt
 	listSessionReadFilesStmt          *sql.Stmt
+	deleteSessionReadFilesCreatedAfterStmt *sql.Stmt
 	listSessionsStmt               *sql.Stmt
 	listUserMessagesBySessionStmt  *sql.Stmt
 	recordFileReadStmt             *sql.Stmt
@@ -464,6 +473,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteSessionFilesByMessageStmt: q.deleteSessionFilesByMessageStmt,
 		deleteSessionFilesCreatedAfterStmt: q.deleteSessionFilesCreatedAfterStmt,
 		listSessionReadFilesStmt:       q.listSessionReadFilesStmt,
+		deleteSessionReadFilesCreatedAfterStmt: q.deleteSessionReadFilesCreatedAfterStmt,
 		listSessionsStmt:               q.listSessionsStmt,
 		listUserMessagesBySessionStmt:  q.listUserMessagesBySessionStmt,
 		recordFileReadStmt:             q.recordFileReadStmt,
