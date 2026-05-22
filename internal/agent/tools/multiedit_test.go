@@ -78,18 +78,6 @@ func (m *mockHistoryService) DeleteSessionFiles(ctx context.Context, sessionID s
 	return nil
 }
 
-func (m *mockHistoryService) DeleteSessionFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error {
-	return nil
-}
-
-func (m *mockHistoryService) ListBySessionBeforeMessage(ctx context.Context, sessionID, beforeMessageID string) ([]history.File, error) {
-	return nil, nil
-}
-
-func (m *mockHistoryService) DeleteSessionFilesFromMessage(ctx context.Context, sessionID, fromMessageID string) error {
-	return nil
-}
-
 func (m *mockHistoryService) DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error {
 	return nil
 }

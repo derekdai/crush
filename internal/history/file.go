@@ -45,15 +45,6 @@ type Service interface {
 	Delete(ctx context.Context, id string) error
 	DeleteSessionFiles(ctx context.Context, sessionID string) error
 
-	// ListBySessionBeforeMessage returns file versions before a given message.
-	ListBySessionBeforeMessage(ctx context.Context, sessionID, beforeMessageID string) ([]File, error)
-
-	// DeleteSessionFilesFromMessage deletes file versions from a message onward.
-	DeleteSessionFilesFromMessage(ctx context.Context, sessionID, fromMessageID string) error
-
-	// DeleteSessionFilesCreatedAfter deletes file versions created at or after the given timestamp.
-	DeleteSessionFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error
-
 	// DeleteFileVersionsByMessageID deletes all file versions linked to a specific message ID.
 	DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error
 }
@@ -210,21 +201,6 @@ func (s *service) ListLatestSessionFiles(ctx context.Context, sessionID string) 
 	return files, nil
 }
 
-func (s *service) ListBySessionBeforeMessage(ctx context.Context, sessionID, beforeMessageID string) ([]File, error) {
-	dbFiles, err := s.q.ListFilesBeforeMessage(ctx, db.ListFilesBeforeMessageParams{
-		SessionID: sessionID,
-		MessageID: beforeMessageID,
-	})
-	if err != nil {
-		return nil, err
-	}
-	files := make([]File, len(dbFiles))
-	for i, dbFile := range dbFiles {
-		files[i] = s.fromDBItem(dbFile)
-	}
-	return files, nil
-}
-
 func (s *service) Delete(ctx context.Context, id string) error {
 	file, err := s.Get(ctx, id)
 	if err != nil {
@@ -250,20 +226,6 @@ func (s *service) DeleteSessionFiles(ctx context.Context, sessionID string) erro
 		}
 	}
 	return nil
-}
-
-func (s *service) DeleteSessionFilesFromMessage(ctx context.Context, sessionID, fromMessageID string) error {
-	return s.q.DeleteSessionFilesByMessage(ctx, db.DeleteSessionFilesByMessageParams{
-		SessionID: sessionID,
-		MessageID: fromMessageID,
-	})
-}
-
-func (s *service) DeleteSessionFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error {
-	return s.q.DeleteSessionFilesCreatedAfter(ctx, db.DeleteSessionFilesCreatedAfterParams{
-		SessionID: sessionID,
-		CreatedAt: cutoffTime,
-	})
 }
 
 func (s *service) DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error {
