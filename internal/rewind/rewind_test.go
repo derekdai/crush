@@ -1,4 +1,4 @@
-package cmd
+package rewind
 
 import (
 	"context"
@@ -11,8 +11,25 @@ import (
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/session"
-	"github.com/charmbracelet/crush/internal/ui/model"
 )
+
+// testOps adapts sessionServices to the Ops interface for testing.
+type testOps struct {
+	history     history.Service
+	filetracker filetracker.Service
+}
+
+func (r *testOps) ListSessionHistory(ctx context.Context, sessionID string) ([]history.File, error) {
+	return r.history.ListBySession(ctx, sessionID)
+}
+
+func (r *testOps) DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error {
+	return r.history.DeleteFileVersionsByMessageID(ctx, sessionID, messageID)
+}
+
+func (r *testOps) FileTrackerDeleteReadFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error {
+	return r.filetracker.DeleteReadFilesCreatedAfter(ctx, sessionID, cutoffTime)
+}
 
 // setupRewindTest creates the common services and session for rewind tests.
 func setupRewindTest(t *testing.T) (context.Context, *sessionServices, string, string, func()) {
@@ -46,6 +63,14 @@ func setupRewindTest(t *testing.T) (context.Context, *sessionServices, string, s
 	}
 
 	return ctx, svc, sess.ID, helloPath, cleanup
+}
+
+// sessionServices groups the services needed for rewind testing.
+type sessionServices struct {
+	sessions    session.Service
+	messages    message.Service
+	history     history.Service
+	filetracker filetracker.Service
 }
 
 // writeFile simulates a model "write" tool call: writes content to disk, creates
@@ -91,12 +116,12 @@ func rewindAt(t *testing.T, ctx context.Context, msgSvc message.Service, histSvc
 		t.Fatalf("list messages: %v", err)
 	}
 
-	ops := &rewindCmdOps{
+	ops := &testOps{
 		history:     histSvc,
 		filetracker: ftSvc,
 	}
-	removedIDs := model.BuildRemovedMsgIDs(allMsgs, targetMsg.ID)
-	if err := model.RevertFileChanges(ctx, ops, sessID, removedIDs); err != nil {
+	removedIDs := BuildRemovedMsgIDs(allMsgs, targetMsg.ID)
+	if err := RevertFileChanges(ctx, ops, sessID, removedIDs); err != nil {
 		t.Fatalf("revert file changes: %v", err)
 	}
 

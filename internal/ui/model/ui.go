@@ -37,6 +37,7 @@ import (
 	"github.com/charmbracelet/crush/internal/home"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/permission"
+	"github.com/charmbracelet/crush/internal/rewind"
 	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/skills"
@@ -3365,12 +3366,12 @@ func (m *UI) handleRewind(msg dialog.ActionRewind) tea.Cmd {
 			return util.ReportError(fmt.Errorf("rewind failed: target message not found"))
 		}
 		// Build set of message IDs that will be removed.
-		removedIDs := BuildRemovedMsgIDs(msgs, targetMsg.ID)
+		removedIDs := rewind.BuildRemovedMsgIDs(msgs, targetMsg.ID)
 
 		// Revert files BEFORE deleting messages so file history and the
 		// target message still exist for reference.
 		if msg.ActionType == dialog.RewindAndRevert {
-			if err := RevertFileChanges(ctx, m.com.Workspace, m.session.ID, removedIDs); err != nil {
+			if err := rewind.RevertFileChanges(ctx, m.com.Workspace, m.session.ID, removedIDs); err != nil {
 				return util.ReportError(fmt.Errorf("file revert failed: %w", err))
 			}
 		}
@@ -3380,10 +3381,12 @@ func (m *UI) handleRewind(msg dialog.ActionRewind) tea.Cmd {
 			return util.ReportError(fmt.Errorf("rewind failed: %w", err))
 		}
 
-		// Reload messages from DB to reflect deletion
-		reloadMsgs, err := m.com.Workspace.ListMessages(ctx, m.session.ID)
-		if err != nil {
-			return util.ReportError(fmt.Errorf("rewind failed: %w", err))
+		// Compute remaining messages from the pre-deletion list to avoid a second DB query.
+		reloadMsgs := make([]message.Message, 0, len(msgs))
+		for _, m := range msgs {
+			if !removedIDs[m.ID] {
+				reloadMsgs = append(reloadMsgs, m)
+			}
 		}
 
 		// Reset session counters since messages were deleted.
@@ -3429,7 +3432,7 @@ func (m *UI) handleRewind(msg dialog.ActionRewind) tea.Cmd {
 		if targetMsg == nil {
 			return util.ReportError(fmt.Errorf("revert failed: target message not found"))
 		}
-		if err := RevertFileChanges(ctx, m.com.Workspace, m.session.ID, BuildRemovedMsgIDs(msgs, targetMsg.ID)); err != nil {
+		if err := rewind.RevertFileChanges(ctx, m.com.Workspace, m.session.ID, rewind.BuildRemovedMsgIDs(msgs, targetMsg.ID)); err != nil {
 			return util.ReportError(fmt.Errorf("file revert failed: %w", err))
 		}
 		return util.ReportInfo("Files reverted successfully")
