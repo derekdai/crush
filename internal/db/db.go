@@ -144,6 +144,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.updateSessionTitleAndUsageStmt, err = db.PrepareContext(ctx, updateSessionTitleAndUsage); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateSessionTitleAndUsage: %w", err)
 	}
+	if q.deleteFileVersionsByMessageIDStmt, err = db.PrepareContext(ctx, deleteFileVersionsByMessageID); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteFileVersionsByMessageID: %w", err)
+	}
 	return &q, nil
 }
 
@@ -354,6 +357,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing updateSessionTitleAndUsageStmt: %w", cerr)
 		}
 	}
+	if q.deleteFileVersionsByMessageIDStmt != nil {
+		if cerr := q.deleteFileVersionsByMessageIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteFileVersionsByMessageIDStmt: %w", cerr)
+		}
+	}
 	return err
 }
 
@@ -425,6 +433,7 @@ type Queries struct {
 	listFilesBeforeMessageStmt        *sql.Stmt
 	deleteSessionFilesByMessageStmt   *sql.Stmt
 	deleteSessionFilesCreatedAfterStmt *sql.Stmt
+	deleteFileVersionsByMessageIDStmt  *sql.Stmt
 	listSessionReadFilesStmt          *sql.Stmt
 	deleteSessionReadFilesCreatedAfterStmt *sql.Stmt
 	listSessionsStmt               *sql.Stmt
@@ -472,6 +481,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listFilesBeforeMessageStmt:     q.listFilesBeforeMessageStmt,
 		deleteSessionFilesByMessageStmt: q.deleteSessionFilesByMessageStmt,
 		deleteSessionFilesCreatedAfterStmt: q.deleteSessionFilesCreatedAfterStmt,
+		deleteFileVersionsByMessageIDStmt:  q.deleteFileVersionsByMessageIDStmt,
 		listSessionReadFilesStmt:       q.listSessionReadFilesStmt,
 		deleteSessionReadFilesCreatedAfterStmt: q.deleteSessionReadFilesCreatedAfterStmt,
 		listSessionsStmt:               q.listSessionsStmt,

@@ -380,6 +380,11 @@ func (w *ClientWorkspace) DeleteSessionFilesFromMessageTime(ctx context.Context,
 	return nil
 }
 
+func (w *ClientWorkspace) DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error {
+	// Client mode: not supported directly
+	return nil
+}
+
 // -- LSP --
 
 func (w *ClientWorkspace) LSPStart(ctx context.Context, path string) {

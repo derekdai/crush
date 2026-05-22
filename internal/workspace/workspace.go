@@ -108,6 +108,7 @@ type Workspace interface {
 	ListSessionHistoryBeforeMessage(ctx context.Context, sessionID, beforeMessageID string) ([]history.File, error)
 	DeleteSessionFilesFromMessage(ctx context.Context, sessionID, fromMessageID string) error
 	DeleteSessionFilesFromMessageTime(ctx context.Context, sessionID string, cutoffTime int64) error
+	DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error
 
 	// LSP
 	LSPStart(ctx context.Context, path string)

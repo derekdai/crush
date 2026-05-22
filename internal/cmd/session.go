@@ -48,9 +48,7 @@ var (
 	sessionDeleteJSON     bool
 	sessionRenameJSON     bool
 	sessionMessagesJSON   bool
-	sessionRewindMessages bool
-	sessionRewindFiles    bool
-	sessionRewindBoth     bool
+	sessionRewindMode string
 )
 
 var sessionListCmd = &cobra.Command{
@@ -127,9 +125,7 @@ func init() {
 	sessionDeleteCmd.Flags().BoolVar(&sessionDeleteJSON, "json", false, "output in JSON format")
 	sessionRenameCmd.Flags().BoolVar(&sessionRenameJSON, "json", false, "output in JSON format")
 	sessionMessagesCmd.Flags().BoolVar(&sessionMessagesJSON, "json", false, "output in JSON format")
-	sessionRewindCmd.Flags().BoolVar(&sessionRewindMessages, "mode-messages", false, "delete messages only (default)")
-	sessionRewindCmd.Flags().BoolVar(&sessionRewindFiles, "mode-files", false, "revert files only")
-	sessionRewindCmd.Flags().BoolVar(&sessionRewindBoth, "mode-both", false, "delete messages AND revert files")
+	sessionRewindCmd.Flags().StringVar(&sessionRewindMode, "mode", "messages", "rewind mode: messages, files, both")
 	sessionCmd.AddCommand(sessionListCmd)
 	sessionCmd.AddCommand(sessionShowCmd)
 	sessionCmd.AddCommand(sessionLastCmd)
@@ -861,8 +857,8 @@ func (r *rewindCmdOps) ListSessionHistory(ctx context.Context, sessionID string)
 	return r.history.ListBySession(ctx, sessionID)
 }
 
-func (r *rewindCmdOps) DeleteSessionFilesFromMessageTime(ctx context.Context, sessionID string, cutoffTime int64) error {
-	return r.history.DeleteSessionFilesCreatedAfter(ctx, sessionID, cutoffTime)
+func (r *rewindCmdOps) DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error {
+	return r.history.DeleteFileVersionsByMessageID(ctx, sessionID, messageID)
 }
 
 func (r *rewindCmdOps) FileTrackerDeleteReadFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error {
@@ -894,16 +890,15 @@ func runSessionRewind(cmd *cobra.Command, args []string) error {
 	if targetMsg == nil {
 		return fmt.Errorf("message not found: %s", args[1])
 	}
-	cutoffTime := targetMsg.CreatedAt
 
 	// Determine mode
 	delMsgs := false
 	revertFiles := false
-	switch {
-	case sessionRewindBoth:
+	switch sessionRewindMode {
+	case "both":
 		delMsgs = true
 		revertFiles = true
-	case sessionRewindFiles:
+	case "files":
 		revertFiles = true
 	default:
 		// Default: messages only
@@ -915,7 +910,7 @@ func runSessionRewind(cmd *cobra.Command, args []string) error {
 			history:     svc.history,
 			filetracker: svc.filetracker,
 		}
-		if err := model.RevertFileChanges(ctx, ops, sess.ID, cutoffTime); err != nil {
+		if err := model.RevertFileChanges(ctx, ops, sess.ID, model.BuildRemovedMsgIDs(msgs, targetMsg.ID)); err != nil {
 			return fmt.Errorf("file revert failed: %w", err)
 		}
 	}

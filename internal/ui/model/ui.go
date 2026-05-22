@@ -3348,9 +3348,8 @@ func (m *UI) handleRewind(msg dialog.ActionRewind) tea.Cmd {
 
 	switch msg.ActionType {
 	case dialog.RewindAndRevert, dialog.RewindOnly:
-		// Capture target message content and timestamp before deleting messages.
-		// The timestamp is needed by revertFileChanges but the message will be
-		// deleted by DeleteFrom before revertFileChanges runs.
+		// Capture target message before deleting messages so its content
+		// can be restored into the textarea after the rewind.
 		msgs, err := m.com.Workspace.ListMessages(ctx, m.session.ID)
 		if err != nil {
 			return util.ReportError(fmt.Errorf("rewind failed: %w", err))
@@ -3365,12 +3364,13 @@ func (m *UI) handleRewind(msg dialog.ActionRewind) tea.Cmd {
 		if targetMsg == nil {
 			return util.ReportError(fmt.Errorf("rewind failed: target message not found"))
 		}
-		cutoffTime := targetMsg.CreatedAt
+		// Build set of message IDs that will be removed.
+		removedIDs := BuildRemovedMsgIDs(msgs, targetMsg.ID)
 
 		// Revert files BEFORE deleting messages so file history and the
 		// target message still exist for reference.
 		if msg.ActionType == dialog.RewindAndRevert {
-			if err := RevertFileChanges(ctx, m.com.Workspace, m.session.ID, cutoffTime); err != nil {
+			if err := RevertFileChanges(ctx, m.com.Workspace, m.session.ID, removedIDs); err != nil {
 				return util.ReportError(fmt.Errorf("file revert failed: %w", err))
 			}
 		}
@@ -3410,10 +3410,8 @@ func (m *UI) handleRewind(msg dialog.ActionRewind) tea.Cmd {
 		} else {
 			slog.Error("Failed to reload session files after rewind", "error", loadErr)
 		}
-		if targetMsg != nil {
-			m.textarea.SetValue(targetMsg.Content().Text)
-			cmds = append(cmds, m.textarea.Focus())
-		}
+		m.textarea.SetValue(targetMsg.Content().Text)
+		cmds = append(cmds, m.textarea.Focus())
 		cmds = append(cmds, util.ReportInfo("Session rewound successfully"))
 		return tea.Sequence(cmds...)
 	case dialog.RevertOnly:
@@ -3431,7 +3429,7 @@ func (m *UI) handleRewind(msg dialog.ActionRewind) tea.Cmd {
 		if targetMsg == nil {
 			return util.ReportError(fmt.Errorf("revert failed: target message not found"))
 		}
-		if err := RevertFileChanges(ctx, m.com.Workspace, m.session.ID, targetMsg.CreatedAt); err != nil {
+		if err := RevertFileChanges(ctx, m.com.Workspace, m.session.ID, BuildRemovedMsgIDs(msgs, targetMsg.ID)); err != nil {
 			return util.ReportError(fmt.Errorf("file revert failed: %w", err))
 		}
 		return util.ReportInfo("Files reverted successfully")

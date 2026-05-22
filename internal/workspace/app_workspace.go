@@ -235,6 +235,10 @@ func (w *AppWorkspace) DeleteSessionFilesFromMessageTime(ctx context.Context, se
 	return w.app.History.DeleteSessionFilesCreatedAfter(ctx, sessionID, cutoffTime)
 }
 
+func (w *AppWorkspace) DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error {
+	return w.app.History.DeleteFileVersionsByMessageID(ctx, sessionID, messageID)
+}
+
 // -- LSP --
 
 func (w *AppWorkspace) LSPStart(ctx context.Context, path string) {

@@ -53,6 +53,9 @@ type Service interface {
 
 	// DeleteSessionFilesCreatedAfter deletes file versions created at or after the given timestamp.
 	DeleteSessionFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error
+
+	// DeleteFileVersionsByMessageID deletes all file versions linked to a specific message ID.
+	DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error
 }
 
 type service struct {
@@ -260,6 +263,13 @@ func (s *service) DeleteSessionFilesCreatedAfter(ctx context.Context, sessionID 
 	return s.q.DeleteSessionFilesCreatedAfter(ctx, db.DeleteSessionFilesCreatedAfterParams{
 		SessionID: sessionID,
 		CreatedAt: cutoffTime,
+	})
+}
+
+func (s *service) DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error {
+	return s.q.DeleteFileVersionsByMessageID(ctx, db.DeleteFileVersionsByMessageIDParams{
+		SessionID: sessionID,
+		MessageID: messageID,
 	})
 }
 
