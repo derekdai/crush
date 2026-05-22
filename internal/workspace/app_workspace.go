@@ -223,18 +223,6 @@ func (w *AppWorkspace) ListSessionHistory(ctx context.Context, sessionID string)
 	return w.app.History.ListBySession(ctx, sessionID)
 }
 
-func (w *AppWorkspace) ListSessionHistoryBeforeMessage(ctx context.Context, sessionID, beforeMessageID string) ([]history.File, error) {
-	return w.app.History.ListBySessionBeforeMessage(ctx, sessionID, beforeMessageID)
-}
-
-func (w *AppWorkspace) DeleteSessionFilesFromMessage(ctx context.Context, sessionID, fromMessageID string) error {
-	return w.app.History.DeleteSessionFilesFromMessage(ctx, sessionID, fromMessageID)
-}
-
-func (w *AppWorkspace) DeleteSessionFilesFromMessageTime(ctx context.Context, sessionID string, cutoffTime int64) error {
-	return w.app.History.DeleteSessionFilesCreatedAfter(ctx, sessionID, cutoffTime)
-}
-
 func (w *AppWorkspace) DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error {
 	return w.app.History.DeleteFileVersionsByMessageID(ctx, sessionID, messageID)
 }
