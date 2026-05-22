@@ -213,10 +213,26 @@ func (w *AppWorkspace) FileTrackerListReadFiles(ctx context.Context, sessionID s
 	return w.app.FileTracker.ListReadFiles(ctx, sessionID)
 }
 
+func (w *AppWorkspace) FileTrackerDeleteReadFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error {
+	return w.app.FileTracker.DeleteReadFilesCreatedAfter(ctx, sessionID, cutoffTime)
+}
+
 // -- History --
 
 func (w *AppWorkspace) ListSessionHistory(ctx context.Context, sessionID string) ([]history.File, error) {
 	return w.app.History.ListBySession(ctx, sessionID)
+}
+
+func (w *AppWorkspace) ListSessionHistoryBeforeMessage(ctx context.Context, sessionID, beforeMessageID string) ([]history.File, error) {
+	return w.app.History.ListBySessionBeforeMessage(ctx, sessionID, beforeMessageID)
+}
+
+func (w *AppWorkspace) DeleteSessionFilesFromMessage(ctx context.Context, sessionID, fromMessageID string) error {
+	return w.app.History.DeleteSessionFilesFromMessage(ctx, sessionID, fromMessageID)
+}
+
+func (w *AppWorkspace) DeleteSessionFilesFromMessageTime(ctx context.Context, sessionID string, cutoffTime int64) error {
+	return w.app.History.DeleteSessionFilesCreatedAfter(ctx, sessionID, cutoffTime)
 }
 
 // -- LSP --

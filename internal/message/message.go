@@ -104,6 +104,7 @@ type pendingState struct {
 type service struct {
 	*pubsub.Broker[Message]
 	q        db.Querier
+	db       *sql.DB
 	debounce time.Duration
 
 	mu      sync.Mutex
@@ -123,9 +124,21 @@ func WithDebounce(d time.Duration) ServiceOption {
 }
 
 func NewService(q db.Querier, opts ...ServiceOption) Service {
+	return newServiceWithDB(nil, q, opts...)
+}
+
+// NewServiceWithDB creates a service with a *sql.DB handle for transaction
+// support in DeleteFrom. Prefer this in production code where atomic
+// deletion is required.
+func NewServiceWithDB(db *sql.DB, q db.Querier, opts ...ServiceOption) Service {
+	return newServiceWithDB(db, q, opts...)
+}
+
+func newServiceWithDB(db *sql.DB, q db.Querier, opts ...ServiceOption) *service {
 	s := &service{
 		Broker:   pubsub.NewBroker[Message](),
 		q:        q,
+		db:       db,
 		debounce: defaultUpdateDebounce,
 		pending:  make(map[string]*pendingState),
 	}
@@ -502,30 +515,68 @@ func (s *service) ListAllUserMessages(ctx context.Context) ([]Message, error) {
 // DeleteFrom removes all messages in a session starting from (and including) the given message ID.
 // Returns the number of messages deleted.
 func (s *service) DeleteFrom(ctx context.Context, sessionID string, fromMessageID string) (int, error) {
-    msgs, err := s.List(ctx, sessionID)
-    if err != nil {
-        return 0, err
-    }
-    // Find index of fromMessageID
-    idx := -1
-    for i, m := range msgs {
-        if m.ID == fromMessageID {
-            idx = i
-            break
-        }
-    }
-    if idx == -1 {
-        return 0, fmt.Errorf("message %s not found", fromMessageID)
-    }
-    deleted := 0
-    // Delete messages from idx onward (inclusive)
-    for i := len(msgs) - 1; i >= idx; i-- {
-        if err := s.Delete(ctx, msgs[i].ID); err != nil {
-            return deleted, err
-        }
-        deleted++
-    }
-    return deleted, nil
+	msgs, err := s.List(ctx, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	// Find index of fromMessageID
+	idx := -1
+	for i, m := range msgs {
+		if m.ID == fromMessageID {
+			idx = i
+			break
+		}
+	}
+	if idx == -1 {
+		return 0, fmt.Errorf("message %s not found", fromMessageID)
+	}
+
+	// Use a transaction to ensure atomicity if a DB handle is available.
+	// If db is nil (e.g. tests using Querier mock), fall back to best-effort
+	// iterative deletion.
+	if s.db != nil {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return 0, fmt.Errorf("begin tx: %w", err)
+		}
+		defer tx.Rollback()
+
+		qtx, ok := s.q.(*db.Queries)
+		if !ok {
+			return 0, fmt.Errorf("internal error: querier is not *db.Queries")
+		}
+		qtx = qtx.WithTx(tx)
+
+		deleted := 0
+		for i := len(msgs) - 1; i >= idx; i-- {
+			if err := qtx.DeleteMessage(ctx, msgs[i].ID); err != nil {
+				return deleted, fmt.Errorf("delete message %s: %w", msgs[i].ID, err)
+			}
+			deleted++
+		}
+
+		if err := tx.Commit(); err != nil {
+			return 0, fmt.Errorf("commit tx: %w", err)
+		}
+
+		// Publish deleted events after commit
+		for i := len(msgs) - 1; i >= idx; i-- {
+			s.Publish(pubsub.DeletedEvent, msgs[i])
+		}
+
+		return deleted, nil
+	}
+
+	// No DB handle — fallback to non-transactional deletion
+	deleted := 0
+	for i := len(msgs) - 1; i >= idx; i-- {
+		if err := s.q.DeleteMessage(ctx, msgs[i].ID); err != nil {
+			return deleted, err
+		}
+		s.Publish(pubsub.DeletedEvent, msgs[i])
+		deleted++
+	}
+	return deleted, nil
 }
 
 func (s *service) fromDBItem(item db.Message) (Message, error) {

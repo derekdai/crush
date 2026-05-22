@@ -4,94 +4,124 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
-	"github.com/charmbracelet/crush/internal/workspace"
+	"github.com/charmbracelet/crush/internal/history"
 )
 
-// revertFileChanges reverts all file changes made after the given message ID.
-// It uses the history service to find file versions and restores them.
-func revertFileChanges(ctx context.Context, ws workspace.Workspace, sessionID string, afterMessageID string) error {
-	files, err := ws.ListSessionHistory(ctx, sessionID)
+// rewindFileOps is the minimal interface revertFileChanges needs.
+// Both workspace.Workspace (TUI) and a cmd-level adapter can satisfy it.
+type rewindFileOps interface {
+	ListSessionHistory(ctx context.Context, sessionID string) ([]history.File, error)
+	DeleteSessionFilesFromMessageTime(ctx context.Context, sessionID string, cutoffTime int64) error
+	FileTrackerDeleteReadFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error
+}
+
+// RevertFileChanges reverts all file changes made at or after the given cutoff timestamp.
+// It uses file version history to determine what to restore or delete.
+//
+// Files where ALL versions were created at or after the cutoff (i.e. the file
+// was entirely produced by the messages being rewound) are deleted from disk.
+// Files with history before the cutoff are restored to the latest pre-cutoff version.
+// Files modified by the user after the agent are skipped safely.
+func RevertFileChanges(ctx context.Context, ops rewindFileOps, sessionID string, cutoffTime int64) error {
+	// Get all file versions for the session
+	files, err := ops.ListSessionHistory(ctx, sessionID)
 	if err != nil {
 		return fmt.Errorf("list session history: %w", err)
 	}
 
-	// Group file versions by path, sorted by version ascending
+	// If no files were touched, nothing to do — not an error.
+	if len(files) == 0 {
+		if err := ops.FileTrackerDeleteReadFilesCreatedAfter(ctx, sessionID, cutoffTime); err != nil {
+			return fmt.Errorf("cleanup read files: %w", err)
+		}
+		return nil
+	}
+
 	type fileVersion struct {
 		path    string
 		content string
 		version int64
 	}
 
-	// Build a map of path -> versions (sorted by version ascending)
-	fileVersions := make(map[string][]fileVersion)
+	allGrouped := make(map[string][]fileVersion)
 	for _, f := range files {
-		fileVersions[f.Path] = append(fileVersions[f.Path], fileVersion{
+		allGrouped[f.Path] = append(allGrouped[f.Path], fileVersion{
 			path:    f.Path,
 			content: f.Content,
 			version: f.Version,
 		})
 	}
 
-	var revertErrors []string
-
-	for path, versions := range fileVersions {
-		if len(versions) == 0 {
-			continue
+	hasPreCutoff := make(map[string]bool)
+	preCutoffVersions := make(map[string][]fileVersion)
+	for _, f := range files {
+		if f.CreatedAt < cutoffTime {
+			hasPreCutoff[f.Path] = true
+			preCutoffVersions[f.Path] = append(preCutoffVersions[f.Path], fileVersion{
+				path:    f.Path,
+				content: f.Content,
+				version: f.Version,
+			})
 		}
+	}
 
-		// The file might not exist on disk
-		currentContent, readErr := os.ReadFile(path)
+	var revertErrors []string
+	var skippedFiles []string
+	changedCount := 0
 
-		// Find the last version that should remain (before rewind point)
-		// All versions after that need to be reverted
-		// If there's only one version, the file was created in this session
-		if len(versions) == 1 {
-			// File was created during this session — delete it
-			if readErr == nil {
+	for path := range allGrouped {
+		if !hasPreCutoff[path] {
+			if _, readErr := os.ReadFile(path); readErr == nil {
 				if err := os.Remove(path); err != nil {
 					revertErrors = append(revertErrors, fmt.Sprintf("remove %s: %v", path, err))
+				} else {
+					changedCount++
 				}
 			}
 			continue
 		}
 
-		// File has multiple versions — restore to the version before the last one
-		// The last version is the one we want to revert
-		targetVersion := versions[len(versions)-2]
+		versions := preCutoffVersions[path]
+		if len(versions) == 0 {
+			continue
+		}
 
-		// Check if the file on disk still matches what we expect
+		targetVersion := versions[len(versions)-1]
+
+		currentContent, readErr := os.ReadFile(path)
 		if readErr != nil {
-			// File was deleted manually — skip
 			continue
 		}
 
-		if string(currentContent) != versions[len(versions)-1].content {
-			// File was modified by user after agent — try smart patch
-			revertErrors = append(revertErrors, fmt.Sprintf("%s: file modified since agent, skipping", path))
+		if string(currentContent) != targetVersion.content {
+			skippedFiles = append(skippedFiles, path)
 			continue
 		}
 
-		// Restore to the previous version
 		if err := os.WriteFile(path, []byte(targetVersion.content), 0644); err != nil {
 			revertErrors = append(revertErrors, fmt.Sprintf("write %s: %v", path, err))
+		} else {
+			changedCount++
 		}
+	}
+
+	if err := ops.DeleteSessionFilesFromMessageTime(ctx, sessionID, cutoffTime); err != nil {
+		revertErrors = append(revertErrors, fmt.Sprintf("cleanup history: %v", err))
+	}
+
+	if err := ops.FileTrackerDeleteReadFilesCreatedAfter(ctx, sessionID, cutoffTime); err != nil {
+		revertErrors = append(revertErrors, fmt.Sprintf("cleanup read files: %v", err))
 	}
 
 	if len(revertErrors) > 0 {
-		return fmt.Errorf("revert errors: %s", joinStrings(revertErrors, "; "))
+		return fmt.Errorf("revert errors: %s", strings.Join(revertErrors, "; "))
+	}
+
+	if changedCount == 0 && len(skippedFiles) > 0 {
+		return fmt.Errorf("files skipped (modified by user): %s", strings.Join(skippedFiles, "; "))
 	}
 
 	return nil
-}
-
-func joinStrings(strs []string, sep string) string {
-	if len(strs) == 0 {
-		return ""
-	}
-	result := strs[0]
-	for _, s := range strs[1:] {
-		result += sep + s
-	}
-	return result
 }

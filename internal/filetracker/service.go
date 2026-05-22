@@ -23,6 +23,9 @@ type Service interface {
 
 	// ListReadFiles returns the paths of all files read in a session.
 	ListReadFiles(ctx context.Context, sessionID string) ([]string, error)
+
+	// DeleteReadFilesCreatedAfter deletes read file records created at or after the given timestamp.
+	DeleteReadFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error
 }
 
 type service struct {
@@ -90,4 +93,12 @@ func (s *service) ListReadFiles(ctx context.Context, sessionID string) ([]string
 		paths = append(paths, filepath.Join(basepath, rf.Path))
 	}
 	return paths, nil
+}
+
+// DeleteReadFilesCreatedAfter deletes read file records created at or after the given timestamp.
+func (s *service) DeleteReadFilesCreatedAfter(ctx context.Context, sessionID string, cutoffTime int64) error {
+	return s.q.DeleteSessionReadFilesCreatedAfter(ctx, db.DeleteSessionReadFilesCreatedAfterParams{
+		SessionID: sessionID,
+		ReadAt:    cutoffTime,
+	})
 }

@@ -161,9 +161,9 @@ func (r *Rewind) HandleMsg(msg tea.Msg) Action {
 			case key.Matches(msg, r.keyMap.Cancel):
 				r.mode = RewindModeSelect
 			case key.Matches(msg, r.keyMap.Previous):
-				r.confirmSelected = (r.confirmSelected - 1 + confirmOptions) % confirmOptions
+				r.confirmSelected = max(0, (r.confirmSelected-1+confirmOptions)%confirmOptions)
 			case key.Matches(msg, r.keyMap.Next):
-				r.confirmSelected = (r.confirmSelected + 1) % confirmOptions
+				r.confirmSelected = min(confirmOptions-1, (r.confirmSelected+1)%confirmOptions)
 			}
 		default:
 			switch {
@@ -349,7 +349,9 @@ func (r *RewindItem) SetMatch(m fuzzy.Match) {
 func (r *RewindItem) Render(width int) string {
 	text := strings.ReplaceAll(r.message.Content().Text, "\n", " ")
 	shortTime := shortDuration(time.Unix(r.message.CreatedAt, 0))
-	line := fmt.Sprintf("#%d  %s  %s", r.idx+1, shortTime, shortenText(text, max(10, width-12-len(shortTime)-2)))
+	prefix := fmt.Sprintf("#%d  %s  ", r.idx+1, shortTime)
+	prefixRunes := utf8.RuneCountInString(prefix)
+	line := prefix + shortenText(text, max(10, width-prefixRunes))
 
 	var item string
 	if r.focused {
