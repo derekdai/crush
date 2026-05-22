@@ -54,6 +54,10 @@ WHERE session_id = ? AND message_id >= ?;
 DELETE FROM files
 WHERE session_id = ? AND created_at >= ?;
 
+-- name: DeleteFileVersionsByMessageID :exec
+DELETE FROM files
+WHERE session_id = ? AND message_id = ?;
+
 -- name: ListLatestSessionFiles :many
 SELECT f.*
 FROM files f

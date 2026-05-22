@@ -165,6 +165,21 @@ func (q *Queries) DeleteSessionFilesCreatedAfter(ctx context.Context, arg Delete
 	return err
 }
 
+const deleteFileVersionsByMessageID = `-- name: DeleteFileVersionsByMessageID :exec
+DELETE FROM files
+WHERE session_id = ? AND message_id = ?
+`
+
+type DeleteFileVersionsByMessageIDParams struct {
+	SessionID string `json:"session_id"`
+	MessageID string `json:"message_id"`
+}
+
+func (q *Queries) DeleteFileVersionsByMessageID(ctx context.Context, arg DeleteFileVersionsByMessageIDParams) error {
+	_, err := q.exec(ctx, q.deleteFileVersionsByMessageIDStmt, deleteFileVersionsByMessageID, arg.SessionID, arg.MessageID)
+	return err
+}
+
 const listFilesBeforeMessage = `-- name: ListFilesBeforeMessage :many
 SELECT id, session_id, path, content, version, message_id, is_new, created_at, updated_at
 FROM files

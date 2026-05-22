@@ -90,6 +90,10 @@ func (m *mockHistoryService) DeleteSessionFilesFromMessage(ctx context.Context, 
 	return nil
 }
 
+func (m *mockHistoryService) DeleteFileVersionsByMessageID(ctx context.Context, sessionID, messageID string) error {
+	return nil
+}
+
 func TestApplyEditToContentPartialSuccess(t *testing.T) {
 	t.Parallel()
 
