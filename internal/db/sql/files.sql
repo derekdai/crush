@@ -64,7 +64,7 @@ FROM files f
 INNER JOIN (
     SELECT path, MAX(version) as max_version, MAX(created_at) as max_created_at
     FROM files
-    WHERE session_id = ?1
+    WHERE files.session_id = ?1
     GROUP BY path
 ) latest ON f.path = latest.path AND f.version = latest.max_version AND f.created_at = latest.max_created_at
 WHERE f.session_id = ?1
